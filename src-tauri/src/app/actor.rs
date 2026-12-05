@@ -20,6 +20,7 @@ use crate::injection::{self, Injector, LastInjection};
 use crate::models::download::{self, DownloadError};
 use crate::models::manifest::{Manifest, ModelInfo, RemoteFile};
 use crate::models::{self};
+use crate::remote;
 use crate::settings::{self, Acceleration, OverlayPosition, Settings, Shortcuts};
 use crate::sound::Player;
 use crate::stt::postprocess;
@@ -152,6 +153,11 @@ pub enum Msg {
         downloaded: u64,
     },
     DownloadFinished(Result<(), DownloadError>),
+    /// Audio from the remote mic; answered with the text, or `busy`.
+    RemoteDictation {
+        samples: Vec<f32>,
+        reply: Reply<Result<String, String>>,
+    },
 }
 
 /// The model download in progress (one at a time: the VAD file is shared).
@@ -200,6 +206,10 @@ pub struct Actor<S: Shell> {
     last_text: Option<String>,
     auto_stop: Option<JoinHandle<()>>,
     download: Option<ActiveDownload>,
+    remote_server: Option<JoinHandle<()>>,
+    /// The remote recording waiting for its job, and who to answer.
+    remote_audio: Option<Vec<f32>>,
+    remote_reply: Option<Reply<Result<String, String>>>,
     epoch: Instant,
     shell: S,
 }
@@ -233,6 +243,9 @@ impl<S: Shell> Actor<S> {
             last_text: None,
             auto_stop: None,
             download: None,
+            remote_server: None,
+            remote_audio: None,
+            remote_reply: None,
             epoch: Instant::now(),
             shell,
         };
@@ -250,6 +263,7 @@ impl<S: Shell> Actor<S> {
         }
         self.refresh_shell();
         self.shell.state_changed(self.machine.state());
+        self.sync_remote();
         self.reload_if_pending().await;
         if *self.machine.state() == AppState::Onboarding && !self.settings.onboarding_done {
             self.shell.open_welcome();
@@ -366,6 +380,16 @@ impl<S: Shell> Actor<S> {
                 }
             }
             Msg::DownloadFinished(result) => self.on_download_finished(result).await,
+            Msg::RemoteDictation { samples, reply } => {
+                if *self.machine.state() != AppState::Idle {
+                    let _ = reply.send(Err("busy".into()));
+                    return;
+                }
+                tracing::info!(samples = samples.len(), "remote recording received");
+                self.remote_audio = Some(samples);
+                self.remote_reply = Some(reply);
+                self.dispatch(Input::RemoteAudio).await;
+            }
         }
     }
 
@@ -426,6 +450,7 @@ impl<S: Shell> Actor<S> {
             Ok(t) => t,
             Err(e) => {
                 let detail = e.to_string();
+                self.answer_remote(Err(detail.clone()));
                 return self
                     .dispatch(Input::TranscriptionFailed { job_id, detail })
                     .await;
@@ -465,14 +490,45 @@ impl<S: Shell> Actor<S> {
             if self.last_text.replace(text.clone()).is_none() {
                 self.refresh_shell();
             }
-            if let Err(detail) = self.inject(text).await {
+            if let Err(detail) = self.inject(text.clone()).await {
+                self.answer_remote(Err(detail.clone()));
                 return self
                     .dispatch(Input::TranscriptionFailed { job_id, detail })
                     .await;
             }
         }
+        if current {
+            self.answer_remote(Ok(text));
+        }
         self.dispatch(Input::TranscriptionFinished { job_id, has_text })
             .await;
+    }
+
+    fn answer_remote(&mut self, result: Result<String, String>) {
+        if let Some(reply) = self.remote_reply.take() {
+            let _ = reply.send(result);
+        }
+    }
+
+    /// Starts or stops the remote mic listener to match the settings.
+    fn sync_remote(&mut self) {
+        let s = &self.settings;
+        let wanted = s.remote_enabled && !s.remote_code.is_empty();
+        match (wanted, &self.remote_server) {
+            (true, None) => {
+                self.remote_server = Some(remote::spawn(
+                    s.remote_code.clone(),
+                    s.max_duration_s,
+                    self.tx.clone(),
+                ));
+            }
+            (false, Some(server)) => {
+                server.abort();
+                self.remote_server = None;
+                tracing::info!("remote mic stopped");
+            }
+            _ => {}
+        }
     }
 
     async fn inject(&mut self, text: String) -> Result<(), String> {
@@ -534,6 +590,14 @@ impl<S: Shell> Actor<S> {
         new.active_model = old.active_model.clone();
         new.overlay_positions = old.overlay_positions.clone();
         new.onboarding_done = old.onboarding_done;
+        new.remote_code = old.remote_code.clone();
+        if new.remote_enabled && new.remote_code.is_empty() {
+            new.remote_code = remote::new_code().map_err(|e| e.to_string())?;
+        }
+        // The listener holds the code and the maximum length: restart it.
+        let restart_remote = new.remote_enabled != old.remote_enabled
+            || new.remote_code != old.remote_code
+            || new.max_duration_s != old.max_duration_s;
 
         if new.shortcuts() != old.shortcuts() {
             if let Err(e) = self.shell.set_hotkeys(&new.shortcuts()) {
@@ -552,6 +616,12 @@ impl<S: Shell> Actor<S> {
         self.settings = new;
         self.save_settings();
         self.refresh_shell();
+        if restart_remote {
+            if let Some(server) = self.remote_server.take() {
+                server.abort();
+            }
+            self.sync_remote();
+        }
         if reload {
             self.reload_pending = true;
             self.shell.changed(Changed::Models);
@@ -788,6 +858,16 @@ impl<S: Shell> Actor<S> {
                 self.shell.set_cancel_key(on);
                 None
             }
+            Effect::TranscribeRemote { job_id } => match self.remote_audio.take() {
+                Some(samples) => {
+                    self.spawn_transcription(job_id, samples);
+                    None
+                }
+                None => Some(Input::TranscriptionFailed {
+                    job_id,
+                    detail: "no remote audio".into(),
+                }),
+            },
         }
     }
 

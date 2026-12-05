@@ -108,6 +108,10 @@ pub struct Settings {
     pub check_updates: bool,
     /// Logs transcribed text. Shown as a visible warning in the UI.
     pub debug_log_text: bool,
+    /// Accept dictations recorded by another device on the local network.
+    pub remote_enabled: bool,
+    /// Secret the other device sends; generated, never typed by the user.
+    pub remote_code: String,
 
     /// Overlay position per monitor name.
     pub overlay_positions: HashMap<String, OverlayPosition>,
@@ -148,6 +152,8 @@ impl Default for Settings {
             keep_in_clipboard: true,
             check_updates: true,
             debug_log_text: false,
+            remote_enabled: false,
+            remote_code: String::new(),
             overlay_positions: HashMap::new(),
         }
     }

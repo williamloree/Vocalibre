@@ -5,6 +5,9 @@ import { api, type AppInfo } from "../../api";
 import { useStore } from "../store";
 import { ConfirmButton, Section, Toggle } from "../controls";
 
+/** Same as `remote::PORT` in the backend. */
+const REMOTE_PORT = 47333;
+
 export function Advanced() {
   const { t } = useTranslation();
   const { settings: s, status, update, replace, showError } = useStore();
@@ -45,6 +48,20 @@ export function Advanced() {
           checked={s.debug_log_text}
           onChange={(debug_log_text) => void update({ debug_log_text })}
         />
+      </Section>
+      <Section title={t("advanced.remote")}>
+        <Toggle
+          label={t("advanced.remote_enabled")}
+          hint={t("advanced.remote_hint")}
+          checked={s.remote_enabled}
+          onChange={(remote_enabled) => void update({ remote_enabled })}
+        />
+        {s.remote_enabled && s.remote_code && (
+          <>
+            <p className="hint">{t("advanced.remote_address", { port: REMOTE_PORT })}</p>
+            <p className="path">{t("advanced.remote_code", { code: s.remote_code })}</p>
+          </>
+        )}
       </Section>
       <Section title={t("advanced.config_dir")}>
         {info && <p className="path">{info.config_dir}</p>}
