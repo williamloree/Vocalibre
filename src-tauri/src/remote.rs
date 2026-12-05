@@ -6,6 +6,8 @@
 //! `POST /dictate` with the header `X-Code: <code>` and, as body, raw
 //! 16 kHz mono signed 16-bit little-endian PCM. The response is the text
 //! (200), or an error: 400 malformed, 403 wrong code, 409 busy, 413 too long.
+//! `POST /key/copy`, `/key/paste`, `/key/enter` (same code, no body) press
+//! Ctrl+C, Ctrl+V or Enter in the active window.
 
 use std::time::Duration;
 
@@ -15,6 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::app::actor::{ActorTx, Msg};
+use crate::injection::{self, RemoteKey};
 
 pub const PORT: u16 = 47333;
 /// Request line and headers together.
@@ -66,6 +69,14 @@ async fn serve(stream: TcpStream, code: String, max_bytes: usize, tx: ActorTx) {
             tracing::warn!("remote mic: wrong code");
             (403, String::new())
         }
+        Ok(Ok(Request {
+            route: Route::Key(key),
+            ..
+        })) => match tokio::task::spawn_blocking(move || injection::press(key)).await {
+            Ok(Ok(())) => (200, String::new()),
+            Ok(Err(e)) => (500, e.to_string()),
+            Err(e) => (500, e.to_string()),
+        },
         Ok(Ok(req)) => {
             let (reply, rx) = oneshot::channel();
             let samples = pcm_to_f32(&req.body);
@@ -95,13 +106,21 @@ async fn serve(stream: TcpStream, code: String, max_bytes: usize, tx: ActorTx) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Route {
+    Dictate,
+    Key(RemoteKey),
+}
+
 #[derive(Debug, PartialEq)]
 struct Head {
+    route: Route,
     code: String,
     length: usize,
 }
 
 struct Request {
+    route: Route,
     code: String,
     body: Vec<u8>,
 }
@@ -127,6 +146,7 @@ async fn read_request(stream: &mut BufReader<TcpStream>, max_bytes: usize) -> Re
     let mut body = vec![0; head.length];
     stream.read_exact(&mut body).await.map_err(|_| 400_u16)?;
     Ok(Request {
+        route: head.route,
         code: head.code,
         body,
     })
@@ -135,9 +155,16 @@ async fn read_request(stream: &mut BufReader<TcpStream>, max_bytes: usize) -> Re
 fn parse_head(lines: &[String], max_bytes: usize) -> Result<Head, u16> {
     let (first, headers) = lines.split_first().ok_or(400_u16)?;
     let mut parts = first.split(' ');
-    if parts.next() != Some("POST") || parts.next() != Some("/dictate") {
+    if parts.next() != Some("POST") {
         return Err(404);
     }
+    let route = match parts.next() {
+        Some("/dictate") => Route::Dictate,
+        Some("/key/copy") => Route::Key(RemoteKey::Copy),
+        Some("/key/paste") => Route::Key(RemoteKey::Paste),
+        Some("/key/enter") => Route::Key(RemoteKey::Enter),
+        _ => return Err(404),
+    };
     let mut code = None;
     let mut length = None;
     for h in headers {
@@ -151,7 +178,10 @@ fn parse_head(lines: &[String], max_bytes: usize) -> Result<Head, u16> {
             length = Some(value.parse::<usize>().map_err(|_| 400_u16)?);
         }
     }
-    let length = length.ok_or(411_u16)?;
+    let length = match (route, length) {
+        (Route::Dictate, None) => return Err(411),
+        (_, length) => length.unwrap_or(0),
+    };
     if length > max_bytes {
         return Err(413);
     }
@@ -159,6 +189,7 @@ fn parse_head(lines: &[String], max_bytes: usize) -> Result<Head, u16> {
         return Err(400);
     }
     Ok(Head {
+        route,
         code: code.unwrap_or_default(),
         length,
     })
@@ -220,9 +251,36 @@ mod tests {
         assert_eq!(
             head,
             Ok(Head {
+                route: Route::Dictate,
                 code: "abc".into(),
                 length: 4
             })
+        );
+    }
+
+    #[test]
+    fn parses_key_requests_without_body() {
+        for (path, key) in [
+            ("/key/copy", RemoteKey::Copy),
+            ("/key/paste", RemoteKey::Paste),
+            ("/key/enter", RemoteKey::Enter),
+        ] {
+            let head = parse_head(
+                &lines(&[&format!("POST {path} HTTP/1.1"), "X-Code: abc"]),
+                100,
+            );
+            assert_eq!(
+                head,
+                Ok(Head {
+                    route: Route::Key(key),
+                    code: "abc".into(),
+                    length: 0
+                })
+            );
+        }
+        assert_eq!(
+            parse_head(&lines(&["POST /key/other HTTP/1.1"]), 100),
+            Err(404)
         );
     }
 

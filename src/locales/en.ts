@@ -210,8 +210,8 @@ const en: Messages = {
     config_dir: "Settings",
     remote: "Remote microphone",
     remote_enabled: "Accept dictations from another device",
-    remote_hint: "A device on the local network (a small screen with a microphone, a phone) records and sends the audio; the text is pasted here like a dictation. It must know this code. The firewall may ask for permission.",
-    remote_address: "Port {{port}} · POST /dictate · X-Code header",
+    remote_hint: "A device on the local network (a small screen with a microphone, a phone) records and sends the audio; the text is pasted here like a dictation. It can also press Ctrl+C, Ctrl+V and Enter. It must know this code. The firewall may ask for permission.",
+    remote_address: "Port {{port}} · POST /dictate, /key/copy, /key/paste, /key/enter · X-Code header",
     remote_code: "Code: {{code}}",
   },
   about: {

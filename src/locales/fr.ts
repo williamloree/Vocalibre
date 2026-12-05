@@ -208,8 +208,8 @@ const fr = {
     config_dir: "Paramètres",
     remote: "Micro distant",
     remote_enabled: "Accepter les dictées d'un autre appareil",
-    remote_hint: "Un appareil du réseau local (petit écran avec micro, téléphone) enregistre et envoie le son ; le texte est collé ici comme une dictée. Il doit connaître ce code. Le pare-feu peut demander une autorisation.",
-    remote_address: "Port {{port}} · POST /dictate · en-tête X-Code",
+    remote_hint: "Un appareil du réseau local (petit écran avec micro, téléphone) enregistre et envoie le son ; le texte est collé ici comme une dictée. Il peut aussi faire Ctrl+C, Ctrl+V et Entrée. Il doit connaître ce code. Le pare-feu peut demander une autorisation.",
+    remote_address: "Port {{port}} · POST /dictate, /key/copy, /key/paste, /key/enter · en-tête X-Code",
     remote_code: "Code : {{code}}",
   },
   about: {
