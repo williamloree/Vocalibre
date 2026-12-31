@@ -1,14 +1,16 @@
-//! Whisper inference on a dedicated thread (CPU-heavy, never on the async
+//! Inference (Whisper here, tinyasr in `tiny`) on a dedicated thread (CPU-heavy, never on the async
 //! runtime). One job at a time; the queue holds at most one pending request.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
 
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use super::tiny::Tiny;
 use crate::hardware;
+use crate::models::manifest::Engine;
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
     WhisperVadContext, WhisperVadContextParams, WhisperVadParams,
@@ -32,7 +34,9 @@ pub enum SttError {
 
 #[derive(Debug, Clone)]
 pub struct LoadRequest {
-    pub model_path: PathBuf,
+    pub engine: Engine,
+    /// The model's main file, then its extra files.
+    pub model_paths: Vec<PathBuf>,
     pub vad_path: PathBuf,
     pub use_gpu: bool,
 }
@@ -52,7 +56,7 @@ pub struct Loaded {
 pub struct TranscribeOptions {
     /// `None` = automatic detection.
     pub language: Option<String>,
-    /// Custom vocabulary, passed as Whisper's initial prompt.
+    /// Custom vocabulary: Whisper's initial prompt, or tinyasr's hotwords.
     pub prompt: String,
     /// 0 = automatic: 5 on GPU, greedy on CPU (beam search is ~2× slower there).
     pub beam_size: u32,
@@ -122,7 +126,12 @@ impl SttWorker {
     }
 }
 
-struct Engine {
+enum Running {
+    Whisper(Box<Whisper>),
+    Tiny(Box<Tiny>),
+}
+
+struct Whisper {
     // Fields drop in declaration order: the state must go before its context.
     state: WhisperState,
     _ctx: WhisperContext,
@@ -131,7 +140,7 @@ struct Engine {
 }
 
 fn run(rx: mpsc::Receiver<Cmd>) {
-    let mut engine: Option<Engine> = None;
+    let mut engine: Option<Running> = None;
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Load(req, reply) => {
@@ -144,7 +153,8 @@ fn run(rx: mpsc::Receiver<Cmd>) {
             }
             Cmd::Transcribe(audio, opts, reply) => {
                 let result = match &mut engine {
-                    Some(e) => transcribe(e, &audio, &opts),
+                    Some(Running::Whisper(e)) => transcribe(e, &audio, &opts),
+                    Some(Running::Tiny(e)) => e.transcribe(&audio, &opts),
                     None => Err(SttError::NotLoaded),
                 };
                 let _ = reply.send(result);
@@ -154,26 +164,41 @@ fn run(rx: mpsc::Receiver<Cmd>) {
     }
 }
 
-fn load(req: &LoadRequest) -> Result<(Engine, Loaded), SttError> {
-    for path in [&req.model_path, &req.vad_path] {
+fn load(req: &LoadRequest) -> Result<(Running, Loaded), SttError> {
+    for path in req.model_paths.iter().chain([&req.vad_path]) {
         if !path.is_file() {
             return Err(SttError::MissingFile(path.clone()));
         }
     }
     let t = Instant::now();
+    if req.engine == Engine::Tinyasr {
+        let tiny = Tiny::load(&req.model_paths)?;
+        let info = Loaded {
+            fell_back_to_cpu: false,
+            on_gpu: false,
+            gpu_name: None,
+            load_ms: t.elapsed().as_millis() as u64,
+        };
+        tracing::info!(?info, "tinyasr loaded");
+        return Ok((Running::Tiny(Box::new(tiny)), info));
+    }
+    let model_path = req
+        .model_paths
+        .first()
+        .ok_or_else(|| SttError::Load("no model file".into()))?;
     // Without a usable GPU, whisper.cpp would silently run on the CPU while
     // asked for the GPU: ask for the CPU instead, so the settings fit it.
     let hw = hardware::detect();
     let gpu = if req.use_gpu { hw.best_gpu() } else { None };
     let (ctx, gpu_name, fell_back) = match gpu {
-        Some(device) => match context(req, Some(device)) {
+        Some(device) => match context(model_path, Some(device)) {
             Ok(ctx) => (ctx, hw.gpus.get(device).map(|g| g.name.clone()), false),
             Err(e) => {
                 tracing::warn!("GPU load failed, falling back to CPU: {e}");
-                (context(req, None)?, None, true)
+                (context(model_path, None)?, None, true)
             }
         },
-        None => (context(req, None)?, None, req.use_gpu),
+        None => (context(model_path, None)?, None, req.use_gpu),
     };
     let on_gpu = gpu_name.is_some();
     let mut state = ctx
@@ -196,31 +221,30 @@ fn load(req: &LoadRequest) -> Result<(Engine, Loaded), SttError> {
         gpu_name,
         load_ms: t.elapsed().as_millis() as u64,
     };
-    tracing::info!(model = %req.model_path.display(), ?info, "model loaded");
+    tracing::info!(model = %model_path.display(), ?info, "model loaded");
     Ok((
-        Engine {
+        Running::Whisper(Box::new(Whisper {
             state,
             _ctx: ctx,
             vad,
             on_gpu,
-        },
+        })),
         info,
     ))
 }
 
 /// `gpu`: whisper.cpp's `gpu_device`, `None` for the CPU.
-fn context(req: &LoadRequest, gpu: Option<usize>) -> Result<WhisperContext, SttError> {
+fn context(model: &Path, gpu: Option<usize>) -> Result<WhisperContext, SttError> {
     let mut params = WhisperContextParameters::default();
     params
         .use_gpu(gpu.is_some())
         .flash_attn(gpu.is_some())
         .gpu_device(gpu.unwrap_or(0) as i32);
-    WhisperContext::new_with_params(&req.model_path, params)
-        .map_err(|e| SttError::Load(e.to_string()))
+    WhisperContext::new_with_params(model, params).map_err(|e| SttError::Load(e.to_string()))
 }
 
 fn transcribe(
-    e: &mut Engine,
+    e: &mut Whisper,
     audio: &[f32],
     opts: &TranscribeOptions,
 ) -> Result<Transcript, SttError> {
@@ -305,8 +329,10 @@ pub fn sample_speech() -> Vec<f32> {
     SAMPLE_WAV
         .get(44..)
         .unwrap_or_default()
-        .chunks_exact(2)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
         .collect()
 }
 

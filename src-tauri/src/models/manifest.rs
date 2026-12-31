@@ -19,6 +19,8 @@ pub enum ManifestError {
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
     Whisper,
+    /// Processor only, a few languages.
+    Tinyasr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +45,9 @@ pub struct ModelInfo {
     pub engine: Engine,
     pub display_name: String,
     pub file: RemoteFile,
+    /// Other files the model needs.
+    #[serde(default)]
+    pub extra_files: Vec<RemoteFile>,
     /// ISO 639-1 codes, or `["*"]` for all Whisper languages.
     pub languages: Vec<String>,
     pub ram_mb: u32,
@@ -59,6 +64,10 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
+    pub fn files(&self) -> impl Iterator<Item = &RemoteFile> {
+        std::iter::once(&self.file).chain(&self.extra_files)
+    }
+
     pub fn supports_language(&self, lang: &str) -> bool {
         self.languages.iter().any(|l| l == "*" || l == lang)
     }
@@ -110,7 +119,7 @@ impl Manifest {
             if m.languages.is_empty() {
                 return invalid(format!("{}: no language", m.id));
             }
-            files.push(&m.file);
+            files.extend(m.files());
         }
         let mut names = std::collections::HashSet::new();
         for f in files {

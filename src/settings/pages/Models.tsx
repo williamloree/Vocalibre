@@ -146,7 +146,7 @@ export function Models() {
             </header>
             <dl>
               <dt>{t("models.size")}</dt>
-              <dd>{t("models.mb", { value: num(m.file.size / 1e6, 0) })}</dd>
+              <dd>{t("models.mb", { value: num(m.size / 1e6, 0) })}</dd>
               <dt>{t("models.ram")}</dt>
               <dd>{t("models.gb", { value: num(m.ram_mb / 1000, 1) })}</dd>
               <dt>{t("models.speed")}</dt>
@@ -182,11 +182,13 @@ export function Models() {
               <>
                 <div className="actions">
                   <button type="button" disabled={anyDownload} onClick={() => download(m.id)}>
-                    {t("models.download", { size: t("models.mb", { value: num(m.file.size / 1e6, 0) }) })}
+                    {t("models.download", { size: t("models.mb", { value: num(m.download_size / 1e6, 0) }) })}
                   </button>
                 </div>
                 {failed[m.id] && <p className="warning">{downloadError(failed[m.id])}</p>}
-                <p className="hint">{t("models.not_installed", { file: m.file.file_name })}</p>
+                <p className="hint">
+                  {t("models.not_installed", { file: [m.file, ...m.extra_files].map((f) => f.file_name).join(", ") })}
+                </p>
               </>
             )}
             {m.active && bench && bench !== "running" && (

@@ -143,7 +143,7 @@ function ModelStep({ hw, onBack, onNext }: { hw: Hardware | null; onBack?: () =>
           <div className="actions">
             {model && !model.installed && !progress[model.id] && (
               <button type="button" className="primary" disabled={anyDownload} onClick={() => download(model.id)}>
-                {t("models.download", { size: t("models.mb", { value: num(model.file.size / 1e6, 0) }) })}
+                {t("models.download", { size: t("models.mb", { value: num(model.download_size / 1e6, 0) }) })}
               </button>
             )}
             {model?.installed && !model.active && (
@@ -177,7 +177,7 @@ function ModelStep({ hw, onBack, onNext }: { hw: Hardware | null; onBack?: () =>
               {m.installed && <span className="badge">{t("models.installed")}</span>}
             </span>
             <span className="hint">
-              {t("models.mb", { value: num(m.file.size / 1e6, 0) })} ·{" "}
+              {t("models.mb", { value: num(m.size / 1e6, 0) })} ·{" "}
               {m.languages.includes("*") ? t("models.all_languages") : m.languages.join(", ")}
             </span>
           </label>

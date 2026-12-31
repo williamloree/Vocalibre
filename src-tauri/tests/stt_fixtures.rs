@@ -3,9 +3,11 @@
 //! Needs `ggml-base-q5_1.bin` and `ggml-silero-v6.2.0.bin` in the directory
 //! named by `VOCALIBRE_TEST_MODELS`; skipped otherwise. `VOCALIBRE_TEST_MODEL`
 //! picks another model file and `VOCALIBRE_TEST_GPU=1` runs it on the GPU.
+//! The tinyasr test also needs its files (see `models/manifest.json`) there.
 
 use std::path::{Path, PathBuf};
 
+use vocalibre_lib::models::manifest::{Engine, Manifest};
 use vocalibre_lib::stt::postprocess;
 use vocalibre_lib::stt::whisper::{LoadRequest, SttWorker, TranscribeOptions};
 
@@ -19,8 +21,10 @@ fn read_wav(path: &Path) -> Vec<f32> {
     let bytes = std::fs::read(path).unwrap();
     // 44-byte canonical PCM header, 16 kHz mono 16-bit (checked by the generator).
     bytes[44..]
-        .chunks_exact(2)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
         .collect()
 }
 
@@ -64,14 +68,55 @@ async fn fixtures_transcribe_within_wer_threshold() {
     let worker = SttWorker::spawn().unwrap();
     let loaded = worker
         .load(LoadRequest {
-            model_path: models.join(&model),
+            engine: Engine::Whisper,
+            model_paths: vec![models.join(&model)],
             vad_path: models.join("ggml-silero-v6.2.0.bin"),
             use_gpu,
         })
         .await
         .unwrap();
     eprintln!("{model}: {loaded:?}");
+    check(&worker, reduced_audio_ctx, false).await;
+}
 
+#[tokio::test]
+async fn tinyasr_transcribes_and_detects_the_language() {
+    let Ok(models) = std::env::var("VOCALIBRE_TEST_MODELS") else {
+        eprintln!("VOCALIBRE_TEST_MODELS not set: skipping");
+        return;
+    };
+    let models = PathBuf::from(models);
+    let manifest = Manifest::embedded().unwrap();
+    let info = manifest.get("tinyasr-western").unwrap();
+    if !info.files().all(|f| models.join(&f.file_name).is_file()) {
+        eprintln!("tinyasr files missing: skipping");
+        return;
+    }
+    let worker = SttWorker::spawn().unwrap();
+    let loaded = worker
+        .load(LoadRequest {
+            engine: info.engine,
+            model_paths: info.files().map(|f| models.join(&f.file_name)).collect(),
+            vad_path: models.join("ggml-silero-v6.2.0.bin"),
+            use_gpu: true,
+        })
+        .await
+        .unwrap();
+    eprintln!("tinyasr: {loaded:?}");
+    assert!(!loaded.on_gpu);
+    check(&worker, false, false).await;
+    check(&worker, false, true).await;
+
+    let unknown = TranscribeOptions {
+        language: Some("ja".into()),
+        ..TranscribeOptions::default()
+    };
+    let audio = read_wav(&fixtures().join("fr_short.wav"));
+    assert!(worker.transcribe(audio, unknown).await.is_err());
+}
+
+/// `detect`: leave the language to the model and check the one it finds.
+async fn check(worker: &SttWorker, reduced_audio_ctx: bool, detect: bool) {
     for (name, lang) in [
         ("silence", "fr"),
         ("noise", "fr"),
@@ -85,13 +130,16 @@ async fn fixtures_transcribe_within_wer_threshold() {
             .transcribe(
                 audio,
                 TranscribeOptions {
-                    language: Some(lang.into()),
+                    language: (!detect).then(|| lang.into()),
                     reduced_audio_ctx,
                     ..TranscribeOptions::default()
                 },
             )
             .await
             .unwrap();
+        if detect && !reference.is_empty() {
+            assert_eq!(out.language.as_deref(), Some(lang), "{name}");
+        }
         let text = postprocess::process(&out.text, &postprocess::Options::default());
         let w = wer(&reference, &text);
         eprintln!("{name}: {w:.1}% in {} ms «{text}»", out.inference_ms);

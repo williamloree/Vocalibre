@@ -26,7 +26,7 @@ const fr = {
     next: "Continuer",
     back: "Retour",
     model_title: "Choisissez un modèle",
-    model_intro: "Celui conseillé convient à votre machine. Vous pourrez en changer dans les réglages.",
+    model_intro: "Celui conseillé convient à votre machine. Vous pourrez en changer dans les réglages. Le petit modèle pour processeur est toujours téléchargé avec.",
     recommended: "Conseillé",
     loading: "Chargement du modèle…",
     model_ready: "Modèle prêt. Exécution :",

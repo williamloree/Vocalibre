@@ -28,7 +28,7 @@ const en: Messages = {
     next: "Continue",
     back: "Back",
     model_title: "Choose a model",
-    model_intro: "The recommended one suits your computer. You can change it later in the settings.",
+    model_intro: "The recommended one suits your computer. You can change it later in the settings. The small processor model is always downloaded with it.",
     recommended: "Recommended",
     loading: "Loading the model…",
     model_ready: "Model ready. Running on:",

@@ -66,10 +66,17 @@ export type Status = {
   vad_file: string;
 };
 
+export type RemoteFile = { url: string; file_name: string; sha256: string; size: number };
+
 export type ModelEntry = {
   id: string;
   display_name: string;
-  file: { url: string; file_name: string; sha256: string; size: number };
+  file: RemoteFile;
+  extra_files: RemoteFile[];
+  /** All its files, in bytes. */
+  size: number;
+  /** What a download would fetch now: the first one also brings the processor model. */
+  download_size: number;
   languages: string[];
   ram_mb: number;
   vram_mb: number;

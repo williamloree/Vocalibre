@@ -113,17 +113,23 @@ qui les accompagne. Un téléchargement coupé reprend où il s'est arrêté ; c
 (SHA-256) avant d'être utilisé. Hors ligne, déposez les fichiers vous-même dans le dossier des modèles
 (*Ouvrir le dossier*) : le modèle de détection de voix
 [`ggml-silero-v6.2.0.bin`](https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin)
-et au moins un modèle Whisper :
+et au moins un modèle :
 
 | Modèle | Taille | Pour | Phrase de 4 s transcrite en |
 |---|---|---|---|
 | [Large v3 Turbo Q5](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin) | 574 Mo | Carte graphique (recommandé) | 0,29 s (RTX 2060 Super) |
 | [Large v3 Turbo Q8](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin) | 874 Mo | Carte graphique | 0,39 s |
 | [Large v3 français (distil)](https://huggingface.co/bofenghuang/whisper-large-v3-french-distil-dec16) | 791 Mo | Carte graphique, français uniquement | 0,49 s |
-| [Small Q5](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin) | 190 Mo | Processeur récent | 0,53 s (Ryzen 7 3700X) |
-| [Base Q5](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin) | 60 Mo | Petit processeur | 0,18 s, moins précis |
+| TinyASR : [fr-de](https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/fr-de.tzf.gz), [en-es-it-pt](https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz), [tinylid](https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz), [silero](https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz) | 70 Mo | Processeur (recommandé) ; français, allemand, anglais, espagnol, italien, portugais | 0,17 s (Ryzen 7 3700X) |
+| [Small Q5](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin) | 190 Mo | Processeur récent, autres langues | 0,53 s |
+| [Base Q5](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin) | 60 Mo | Petit processeur, autres langues | 0,18 s, moins précis |
 
-Le modèle français se télécharge sous le nom `ggml-model-q5_0.bin` : le renommer en
+[TinyASR](https://github.com/dkaraush/tinyasr) tourne toujours sur le processeur et laisse la carte graphique
+libre. Il est téléchargé avec le premier modèle choisi. Passer *Paramètres* › *Matériel* › *Accélération* sur
+*Processeur uniquement* l'active s'il est installé et connaît la langue dictée ; revenir en arrière réactive le
+modèle conseillé pour la machine.
+
+Le modèle français (distil) se télécharge sous le nom `ggml-model-q5_0.bin` : le renommer en
 `ggml-large-v3-french-distil-dec16-q5_0.bin`. Noms de fichiers, tailles et empreintes SHA-256 : [`models/manifest.json`](models/manifest.json).
 Mesures complètes : [`docs/benchmark.md`](docs/benchmark.md).
 
@@ -149,7 +155,7 @@ Mesures complètes : [`docs/benchmark.md`](docs/benchmark.md).
 
 ## Développement
 
-Prérequis : [Rust](https://rustup.rs) 1.85+, [Node.js](https://nodejs.org) 22, [CMake](https://cmake.org) et
+Prérequis : [Rust](https://rustup.rs) 1.89+, [Node.js](https://nodejs.org) 22, [CMake](https://cmake.org) et
 [LLVM](https://llvm.org) (pour compiler whisper.cpp), le [SDK Vulkan](https://vulkan.lunarg.com) sous Windows
 et Linux, et [Ninja](https://ninja-build.org) sous Windows. Sous Linux, ajouter les
 [dépendances de Tauri](https://tauri.app/start/prerequisites/) et `libasound2-dev`.
@@ -174,7 +180,7 @@ graphique. Le runtime C/C++ est lié statiquement (`.cargo/config.toml`) : rien 
 |---|---|
 | [`src-tauri/src/app`](src-tauri/src/app) | Machine à états et acteur central |
 | [`src-tauri/src/audio`](src-tauri/src/audio) | Capture micro, rééchantillonnage, niveaux, silence |
-| [`src-tauri/src/stt`](src-tauri/src/stt) | Whisper + VAD sur un thread dédié, nettoyage du texte |
+| [`src-tauri/src/stt`](src-tauri/src/stt) | Whisper et TinyASR + VAD sur un thread dédié, nettoyage du texte |
 | [`src-tauri/src/injection`](src-tauri/src/injection) | Collage via le presse-papiers ou frappe |
 | [`src-tauri/src/settings`](src-tauri/src/settings) | Paramètres : validation, migrations, écriture atomique |
 | [`src-tauri/src/models`](src-tauri/src/models) | Catalogue des modèles |
@@ -235,8 +241,8 @@ format [Conventional Commits](https://www.conventionalcommits.org/fr/).
 
 ## Licence
 
-Distribué sous [licence MIT](LICENSE). Whisper (OpenAI) et Silero VAD sont sous licence MIT ; les modèles
-téléchargés gardent leur propre licence.
+Distribué sous [licence MIT](LICENSE). Whisper (OpenAI) et Silero VAD sont sous licence MIT,
+[TinyASR](vendor/tinyasr/VENDORED.md) sous licence Apache 2.0 ; les modèles téléchargés gardent leur propre licence.
 
 <div align="center">
 <sub>Fait avec Rust, Tauri et whisper.cpp · Si Vocalibre vous est utile, une ⭐ fait plaisir.</sub>

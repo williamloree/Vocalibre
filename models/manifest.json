@@ -73,6 +73,55 @@
       "recommended_for": []
     },
     {
+      "id": "tinyasr-western",
+      "engine": "tinyasr",
+      "display_name": "TinyASR (CPU)",
+      "file": {
+        "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/fr-de.tzf.gz",
+        "file_name": "fr-de.tzf.gz",
+        "sha256": "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+        "size": 32274593
+      },
+      "extra_files": [
+        {
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/en-es-it-pt.tzf.gz",
+          "file_name": "en-es-it-pt.tzf.gz",
+          "sha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+          "size": 32201841
+        },
+        {
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/tinylid.bin.gz",
+          "file_name": "tinylid.bin.gz",
+          "sha256": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+          "size": 3877996
+        },
+        {
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "file_name": "silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size": 1936861
+        }
+      ],
+      "languages": [
+        "fr",
+        "de",
+        "en",
+        "es",
+        "it",
+        "pt"
+      ],
+      "ram_mb": 150,
+      "vram_mb": 0,
+      "speed": 5,
+      "accuracy": 4,
+      "supports_prompt": true,
+      "reduced_audio_ctx": false,
+      "recommended_for": [
+        "cpu_strong",
+        "cpu_weak"
+      ]
+    },
+    {
       "id": "whisper-small-q5_1",
       "engine": "whisper",
       "display_name": "Whisper Small (Q5)",
@@ -91,9 +140,7 @@
       "accuracy": 4,
       "supports_prompt": true,
       "reduced_audio_ctx": true,
-      "recommended_for": [
-        "cpu_strong"
-      ]
+      "recommended_for": []
     },
     {
       "id": "whisper-base-q5_1",
@@ -114,9 +161,7 @@
       "accuracy": 3,
       "supports_prompt": true,
       "reduced_audio_ctx": true,
-      "recommended_for": [
-        "cpu_weak"
-      ]
+      "recommended_for": []
     }
   ]
 }

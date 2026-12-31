@@ -14,11 +14,12 @@ use tokio::task::JoinHandle;
 
 use super::state::{AppState, Effect, Input, Machine, Notice};
 use crate::audio::{Audio, AudioEvent};
+use crate::hardware;
 use crate::history::{self, History};
 use crate::i18n::{self, Lang};
 use crate::injection::{self, Injector, LastInjection};
 use crate::models::download::{self, DownloadError};
-use crate::models::manifest::{Manifest, ModelInfo, RemoteFile};
+use crate::models::manifest::{HardwareClass, Manifest, ModelInfo, RemoteFile};
 use crate::models::{self};
 use crate::settings::{self, Acceleration, OverlayPosition, Settings, Shortcuts};
 use crate::sound::Player;
@@ -96,6 +97,10 @@ pub struct Status {
 pub struct ModelEntry {
     #[serde(flatten)]
     pub info: ModelInfo,
+    /// Bytes of all its files.
+    pub size: u64,
+    /// Bytes a download would fetch now.
+    pub download_size: u64,
     pub installed: bool,
     pub active: bool,
     /// Bytes so far and total, while downloading.
@@ -549,6 +554,20 @@ impl<S: Shell> Actor<S> {
             return Err("busy".into());
         }
         let reload = new.acceleration != old.acceleration || new.models_dir != old.models_dir;
+        // The large models are unusable on the processor: move to the model made
+        // for it, and back when the graphics card is allowed again.
+        let cpu = new.acceleration == Acceleration::Cpu;
+        if cpu != (old.acceleration == Acceleration::Cpu) {
+            let class = if cpu {
+                HardwareClass::CpuStrong
+            } else {
+                hardware::detect().class
+            };
+            let dir = self.paths.models_dir(&new);
+            if let Some(id) = models::installed_for(&self.manifest, &dir, class, &new.language) {
+                new.active_model = Some(id);
+            }
+        }
         self.settings = new;
         self.save_settings();
         self.refresh_shell();
@@ -560,7 +579,7 @@ impl<S: Shell> Actor<S> {
         Ok(self.settings.clone())
     }
 
-    /// Downloads the model and, if missing, the VAD file. The first model
+    /// Downloads the model, see [`models::missing_files`]. The first model
     /// downloaded becomes the active one.
     fn start_download(&mut self, id: &str) -> Result<(), String> {
         if self.download.is_some() {
@@ -568,11 +587,7 @@ impl<S: Shell> Actor<S> {
         }
         let info = self.manifest.get(id).ok_or("unknown model")?;
         let dir = self.models_dir();
-        let files: Vec<RemoteFile> = [&self.manifest.vad, &info.file]
-            .into_iter()
-            .filter(|f| !models::is_installed(&dir, f))
-            .cloned()
-            .collect();
+        let files = models::missing_files(&self.manifest, &dir, info);
         let total = files.iter().map(|f| f.size).sum();
         let cancel = Arc::new(AtomicBool::new(false));
         self.download = Some(ActiveDownload {
@@ -637,8 +652,13 @@ impl<S: Shell> Actor<S> {
             self.stt.unload();
             self.model = None;
         }
-        let path = self.models_dir().join(&info.file.file_name);
-        let removed = std::fs::remove_file(&path).map_err(|e| e.to_string());
+        let dir = self.models_dir();
+        // Tries every file before reporting the first error.
+        let results: Vec<_> = info
+            .files()
+            .map(|f| std::fs::remove_file(dir.join(&f.file_name)).map_err(|e| e.to_string()))
+            .collect();
+        let removed = results.into_iter().collect();
         if in_use || self.settings.active_model.as_deref() == Some(id) {
             self.settings.active_model = None;
             self.save_settings();
@@ -800,7 +820,8 @@ impl<S: Shell> Actor<S> {
         };
         let dir = self.models_dir();
         let req = LoadRequest {
-            model_path: dir.join(&info.file.file_name),
+            engine: info.engine,
+            model_paths: info.files().map(|f| dir.join(&f.file_name)).collect(),
             vad_path: dir.join(&self.manifest.vad.file_name),
             use_gpu: self.settings.acceleration != Acceleration::Cpu,
         };
@@ -879,7 +900,12 @@ impl<S: Shell> Actor<S> {
             .iter()
             .map(|m| ModelEntry {
                 info: m.clone(),
-                installed: vad && models::is_installed(&dir, &m.file),
+                size: m.files().map(|f| f.size).sum(),
+                download_size: models::missing_files(&self.manifest, &dir, m)
+                    .iter()
+                    .map(|f| f.size)
+                    .sum(),
+                installed: vad && models::is_model_installed(&dir, m),
                 active: self.model.as_ref().is_some_and(|a| a.id == m.id),
                 download: self
                     .download

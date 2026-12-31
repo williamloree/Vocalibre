@@ -58,12 +58,15 @@ isole la parole, Whisper la transcrit (sur GPU si possible), puis le texte est c
   Puis l'appel typé dans `src/api.ts`.
 - **Paramètres** (`settings/mod.rs`) : tout changement de format incrémente `SCHEMA_VERSION` et ajoute une
   étape à `migrate()`, avec son test. Ne jamais casser le `settings.json` d'un utilisateur existant.
+- **TinyASR** (`stt/tiny.rs`) : second moteur, processeur seulement. Son code est copié dans `vendor/tinyasr`
+  (pourquoi et comment le mettre à jour : `VENDORED.md`), hors du workspace. Un modèle peut avoir plusieurs
+  fichiers (`extra_files` dans `models/manifest.json`).
 - **Matériel** (`hardware.rs`) : les GPU viennent de l'API des périphériques ggml. `gpu_device` est l'index
   parmi les seuls périphériques GPU et IGPU, dans l'ordre d'énumération.
 
 ## Construire en local (Windows)
 
-Pré-requis : Rust 1.85+, Node 22, CMake, LLVM, Ninja, SDK Vulkan `1.4.363.0`. Dans Git Bash, avant cargo ou
+Pré-requis : Rust 1.89+, Node 22, CMake, LLVM, Ninja, SDK Vulkan `1.4.363.0`. Dans Git Bash, avant cargo ou
 npm :
 
 ```sh

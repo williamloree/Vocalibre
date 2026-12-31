@@ -44,13 +44,25 @@ numbers rank models and measure latency, they do not predict real accuracy.
 | **small-q5_1** | **0.53 s** | 2.98 s | 1.14 s | 0 % / 0 % |
 | large-v3-turbo-q5_0 (full ctx) | 19.8 s | 20.5 s | 19.8 s | 0 % / 0 % |
 
+## Results — TinyASR (CPU, 4 threads, beam 4)
+
+Measured through the app's engine (`tests/stt_fixtures.rs`, release build); the machine was in use.
+
+| Language | fr_short | fr_long | en | WER fr / en |
+|---|---|---|---|---|
+| set | 0.18 s | 0.68 s | 0.37 s | 0 % / 0 % |
+| detected | 0.25 s | 0.90 s | 0.47 s | 0 % / 0 % |
+
+On real voices, the TinyASR authors publish these French WERs (FLEURS): TinyASR 8.8 %, Whisper small
+14.4 %, base 26.3 %, large-v3-turbo 5.5 %. So it replaces small and base as the CPU default, and turbo stays
+the GPU default.
+
 ## Defaults
 
 | Hardware | Model | Latency, 4 s phrase |
 |---|---|---|
 | GPU (Vulkan/Metal) | large-v3-turbo-q5_0 | 0.3 s (target < 0.7 s ✔) |
-| CPU ≥ 8 threads | small-q5_1 | 0.5 s (target < 1.5 s ✔) |
-| Smaller CPU | base-q5_1 | 0.2 s |
+| CPU | TinyASR (0.2.0, before: small-q5_1, base-q5_1) | 0.2 s (target < 1.5 s ✔) |
 
 `large-v3-turbo-q8_0` brings nothing over Q5 on these fixtures and is slower: kept
 as an option. The French specialist is only offered for French (it transcribes

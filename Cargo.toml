@@ -1,9 +1,14 @@
 [workspace]
 resolver = "2"
 members = ["src-tauri", "tools/bench"]
+exclude = ["vendor/tinyasr"]
 
 [workspace.package]
 version = "0.1.3"
 edition = "2021"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.89"
+
+# Unoptimised, its kernels are far too slow to dictate with a dev build.
+[profile.dev.package.tinyasr]
+opt-level = 3
