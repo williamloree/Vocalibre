@@ -61,14 +61,11 @@ pub fn spawn(code: String, max_duration_s: u32, tx: ActorTx) -> JoinHandle<()> {
 
 async fn serve(stream: TcpStream, code: String, max_bytes: usize, tx: ActorTx) {
     let mut stream = BufReader::new(stream);
-    let request = tokio::time::timeout(READ_TIMEOUT, read_request(&mut stream, max_bytes)).await;
+    let request =
+        tokio::time::timeout(READ_TIMEOUT, read_request(&mut stream, &code, max_bytes)).await;
     let (status, body) = match request {
         Err(_) => (408, String::new()),
         Ok(Err(status)) => (status, String::new()),
-        Ok(Ok(req)) if !same_code(&req.code, &code) => {
-            tracing::warn!("remote mic: wrong code");
-            (403, String::new())
-        }
         Ok(Ok(Request {
             route: Route::Key(key),
             ..
@@ -121,19 +118,23 @@ struct Head {
 
 struct Request {
     route: Route,
-    code: String,
     body: Vec<u8>,
 }
 
-/// Reads the head line by line, then exactly `Content-Length` bytes.
-async fn read_request(stream: &mut BufReader<TcpStream>, max_bytes: usize) -> Result<Request, u16> {
+/// Reads the head line by line, checks the code, then reads exactly
+/// `Content-Length` bytes: nobody without the code can fill the memory.
+async fn read_request(
+    stream: &mut BufReader<TcpStream>,
+    code: &str,
+    max_bytes: usize,
+) -> Result<Request, u16> {
     let mut lines = Vec::new();
-    let mut size = 0;
+    let mut limited = stream.take(MAX_HEAD as u64);
     loop {
         let mut line = String::new();
-        let n = stream.read_line(&mut line).await.map_err(|_| 400_u16)?;
-        size += n;
-        if n == 0 || size > MAX_HEAD {
+        let n = limited.read_line(&mut line).await.map_err(|_| 400_u16)?;
+        // Closed, or the limit is reached.
+        if n == 0 || !line.ends_with('\n') {
             return Err(400);
         }
         let line = line.trim_end().to_owned();
@@ -143,11 +144,14 @@ async fn read_request(stream: &mut BufReader<TcpStream>, max_bytes: usize) -> Re
         lines.push(line);
     }
     let head = parse_head(&lines, max_bytes)?;
+    if !same_code(&head.code, code) {
+        tracing::warn!("remote mic: wrong code");
+        return Err(403);
+    }
     let mut body = vec![0; head.length];
     stream.read_exact(&mut body).await.map_err(|_| 400_u16)?;
     Ok(Request {
         route: head.route,
-        code: head.code,
         body,
     })
 }
@@ -208,8 +212,10 @@ fn same_code(given: &str, code: &str) -> bool {
 
 fn pcm_to_f32(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(2)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
         .collect()
 }
 
@@ -318,6 +324,59 @@ mod tests {
         assert!(!same_code("0123abce", "0123abcd"));
         assert!(!same_code("0123abc", "0123abcd"));
         assert!(!same_code("", ""));
+    }
+
+    /// Sends `request` to a real socket; the fake actor answers a dictation
+    /// with its number of samples.
+    async fn exchange(request: &[u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            serve(stream, "secret".into(), 1_000_000, tx).await;
+        });
+        tokio::spawn(async move {
+            while let Some(msg) = rx.recv().await {
+                if let Msg::RemoteDictation { samples, reply } = msg {
+                    let _ = reply.send(Ok(format!("{} samples", samples.len())));
+                }
+            }
+        });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_all(request).await.unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(5), client.read_to_string(&mut answer))
+            .await
+            .expect("no answer")
+            .unwrap();
+        answer
+    }
+
+    #[tokio::test]
+    async fn dictation_is_answered_with_the_text() {
+        let answer = exchange(
+            b"POST /dictate HTTP/1.1\r\nX-Code: secret\r\nContent-Length: 4\r\n\r\n\0\0\0\0",
+        )
+        .await;
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        assert!(answer.ends_with("\r\n\r\n2 samples"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn wrong_code_is_refused_before_the_body() {
+        // The announced body is never sent: the answer must not wait for it.
+        for code in ["X-Code: other\r\n", ""] {
+            let head = format!("POST /dictate HTTP/1.1\r\n{code}Content-Length: 900000\r\n\r\n");
+            let answer = exchange(head.as_bytes()).await;
+            assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn endless_header_line_is_cut() {
+        let answer = exchange(&[b'a'; MAX_HEAD]).await;
+        assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
     }
 
     #[test]

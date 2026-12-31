@@ -106,6 +106,21 @@ installation. À la demande : menu de l'icône › *Rechercher des mises à jour
 Un enregistrement de moins de 0,3 s est ignoré (appui accidentel). Une dictée est limitée à 5 minutes
 (réglable). Si une dictée suit la précédente de moins d'une minute, une espace est ajoutée devant.
 
+## Micro distant
+
+Un autre appareil du réseau local (petit écran avec micro, téléphone) peut enregistrer et envoyer le son : le
+texte est collé sur l'ordinateur, comme une dictée. Désactivé par défaut ; à activer dans *Paramètres* ›
+*Avancé*, qui affiche le code à donner à l'appareil.
+
+```sh
+# Son brut : 16 kHz, mono, 16 bits signés little-endian. La réponse est le texte.
+curl -H "X-Code: <code>" --data-binary @dictee.pcm http://<ordinateur>:47333/dictate
+```
+
+`POST /key/copy`, `/key/paste` et `/key/enter` (même code, sans contenu) font Ctrl+C, Ctrl+V et Entrée dans la
+fenêtre active. Le son et le code circulent **sans chiffrement** (HTTP) : à n'utiliser que sur un réseau de
+confiance.
+
 ## Modèles
 
 Les modèles se téléchargent depuis *Paramètres* › *Modèles*, avec le petit modèle de détection de voix
