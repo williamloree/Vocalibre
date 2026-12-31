@@ -143,8 +143,14 @@ async fn fetch_once(
                 out.flush().await?;
                 return Err(DownloadError::Cancelled);
             }
-            let Some(chunk) = response.chunk().await? else {
-                break;
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(e) => {
+                    // The last write may still be pending: keep it for the resume.
+                    out.flush().await?;
+                    return Err(e.into());
+                }
             };
             have += chunk.len() as u64;
             if have > file.size {
