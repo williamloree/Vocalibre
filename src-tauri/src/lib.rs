@@ -8,6 +8,7 @@ pub mod i18n;
 pub mod injection;
 pub mod logging;
 pub mod models;
+pub mod remote;
 pub mod settings;
 pub mod shell;
 pub mod sound;

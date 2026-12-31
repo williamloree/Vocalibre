@@ -208,6 +208,11 @@ const en: Messages = {
     reset: "Reset all settings",
     reset_hint: "Models and history are kept.",
     config_dir: "Settings",
+    remote: "Remote microphone",
+    remote_enabled: "Accept dictations from another device",
+    remote_hint: "A device on the local network (a small screen with a microphone, a phone) records and sends the audio; the text is pasted here like a dictation. It can also press Ctrl+C, Ctrl+V and Enter. It must know this code. The firewall may ask for permission.",
+    remote_address: "Port {{port}} · POST /dictate, /key/copy, /key/paste, /key/enter · X-Code header",
+    remote_code: "Code: {{code}}",
   },
   about: {
     tagline: "100% local voice dictation",

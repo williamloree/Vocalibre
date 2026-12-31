@@ -107,7 +107,7 @@ impl Injector {
         };
         cb.set_text(text)?;
         sleep(CLIPBOARD_SETTLE);
-        let pasted = paste_shortcut();
+        let pasted = shortcut('v');
         if let Some(saved) = saved {
             // Restore even if the keystroke failed: the user's clipboard
             // matters more than our text.
@@ -144,7 +144,26 @@ fn enigo() -> Result<Enigo, InjectError> {
     Enigo::new(&enigo::Settings::default()).map_err(|e| InjectError::Keyboard(e.to_string()))
 }
 
-fn paste_shortcut() -> Result<(), InjectError> {
+/// A key pressed from the remote mic device, in the active window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteKey {
+    Copy,
+    Paste,
+    Enter,
+}
+
+pub fn press(key: RemoteKey) -> Result<(), InjectError> {
+    match key {
+        RemoteKey::Copy => shortcut('c'),
+        RemoteKey::Paste => shortcut('v'),
+        RemoteKey::Enter => enigo()?
+            .key(Key::Return, Direction::Click)
+            .map_err(|e| InjectError::Keyboard(e.to_string())),
+    }
+}
+
+/// Ctrl (Cmd on macOS) + `letter`.
+fn shortcut(letter: char) -> Result<(), InjectError> {
     let modifier = if cfg!(target_os = "macos") {
         Key::Meta
     } else {
@@ -153,7 +172,7 @@ fn paste_shortcut() -> Result<(), InjectError> {
     let mut k = enigo()?;
     let err = |e: enigo::InputError| InjectError::Keyboard(e.to_string());
     k.key(modifier, Direction::Press).map_err(err)?;
-    let clicked = k.key(Key::Unicode('v'), Direction::Click).map_err(err);
+    let clicked = k.key(Key::Unicode(letter), Direction::Click).map_err(err);
     // Always release the modifier, or it stays stuck for the user.
     k.key(modifier, Direction::Release).map_err(err)?;
     clicked

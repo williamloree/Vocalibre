@@ -5494,6 +5494,7 @@ dependencies = [
  "enigo",
  "flate2",
  "fs4",
+ "getrandom 0.2.17",
  "reqwest",
  "rodio",
  "rtrb",

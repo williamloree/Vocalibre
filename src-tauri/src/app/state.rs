@@ -89,6 +89,8 @@ pub enum Input {
         detail: String,
     },
     Retry,
+    /// A recording sent by another device over the network (remote mic).
+    RemoteAudio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +128,10 @@ pub enum Effect {
     Notify(Notice),
     /// Register Escape while recording only, so it is never stolen otherwise.
     EnableCancelKey(bool),
+    /// Send the pending remote recording to the STT worker under `job_id`.
+    TranscribeRemote {
+        job_id: u64,
+    },
 }
 
 /// Why an input was not accepted. The actor logs it; nothing else happens.
@@ -173,6 +179,14 @@ impl Machine {
             // Start recording.
             (S::Idle, I::HotkeyPressed(mode)) => self.start(now_ms, mode),
             (S::Idle, I::ToggleRequested) => self.start(now_ms, RecordingMode::Toggle),
+            (S::Idle, I::RemoteAudio) => {
+                let job_id = self.next_job_id;
+                self.next_job_id += 1;
+                (
+                    S::Transcribing { job_id },
+                    vec![Effect::TranscribeRemote { job_id }],
+                )
+            }
 
             // Stop recording: a toggle recording stops on either shortcut,
             // a push-to-talk one only when its key is released.
@@ -402,6 +416,7 @@ mod tests {
                 detail: "d".into(),
             },
             Input::Retry,
+            Input::RemoteAudio,
         ]
     }
 
@@ -420,6 +435,7 @@ mod tests {
         match (state, input) {
             (S::Idle, I::HotkeyPressed(mode)) => Some(rec(*mode)),
             (S::Idle, I::ToggleRequested) => Some(rec(Toggle)),
+            (S::Idle, I::RemoteAudio) => Some(S::Transcribing { job_id: 1 }),
             (S::Recording { mode: Toggle, .. }, I::HotkeyPressed(_))
             | (
                 S::Recording {
@@ -666,6 +682,18 @@ mod tests {
                 0
             )
             .is_err());
+    }
+
+    #[test]
+    fn remote_audio_is_transcribed_only_when_idle() {
+        let mut m = Machine::new(AppState::Idle);
+        let fx = m.handle(Input::RemoteAudio, 0).unwrap();
+        assert_eq!(fx, vec![Effect::TranscribeRemote { job_id: 1 }]);
+        assert_eq!(m.state(), &AppState::Transcribing { job_id: 1 });
+        assert_eq!(
+            m.handle(Input::RemoteAudio, 10),
+            Err(Ignored::NotApplicable)
+        );
     }
 
     #[test]
